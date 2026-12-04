@@ -100,4 +100,5 @@ struct MarkReportRow: Codable, Identifiable, Hashable {
     let weightageMark: Double
     let status: String
     let classAverage: Double?
+    var hasPostedWeightage: Bool? = nil
 }

@@ -1,20 +1,19 @@
-# SwiftData migration plan
+# SwiftData migration status and plan
 
 ## Current state
 
-VIT Connect currently persists VTOP data as JSON files in Application Support. Courses, timetable, marks, and cumulative marks have semester-keyed dictionaries; attendance, exams, and marks reports are still single latest-value snapshots.
+VIT Connect persists VTOP data through the legacy JSON cache in Application Support. Courses, timetable, marks, and cumulative marks have semester-keyed dictionaries; attendance, exams, and marks reports are also stored in the legacy cache.
 
-The app now adds `VTOPSwiftDataStore` as a durable, queryable layer. Existing JSON remains the fallback while the migration is validated.
+The app includes `VTOPSwiftDataStore` as a durable, queryable layer. The store imports legacy semester maps, is upserted after cache persistence, and exposes semester caches. Existing JSON remains in use as part of the migration; the migration is not complete and the JSON cache has not been removed.
 
-## First migration phase
+## Implemented
 
-- Create one `VTOPSemesterSnapshotRecord` per semester ID.
-- Encode existing value-type arrays into model `Data` fields to avoid a risky rewrite of every VTOP model.
-- Import existing semester-keyed JSON records once.
-- Upsert the selected semester after each successful cache persistence.
-- Keep credentials in Keychain and settings in UserDefaults/AppStorage.
+- One `VTOPSemesterSnapshotRecord` stores encoded semester arrays per semester ID.
+- Existing semester-keyed JSON maps are imported when no SwiftData record exists for that ID.
+- The selected semester is upserted after successful cache persistence.
+- Credentials remain in Keychain; settings remain in UserDefaults/AppStorage.
 
-## Next phases
+## Remaining phases
 
 1. Add a `dataVersion` and freshness metadata to each snapshot.
 2. Read semester data from SwiftData first, then fall back to JSON.
