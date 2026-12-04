@@ -10,7 +10,6 @@ struct TimetableView: View {
     @State private var shareItems: [Any] = []
     @State private var isShareSheetPresented = false
     @State private var shareErrorMessage: String?
-    @State private var preparedShareFileURL: URL?
 
     private let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -47,19 +46,7 @@ struct TimetableView: View {
                 MainSyncToolbarButton()
             }
         }
-        .onAppear {
-            prepareShareFileIfNeeded()
-        }
-        .onChange(of: dataManager.timetable) { _, _ in
-            prepareShareFileIfNeeded()
-        }
-        .onChange(of: dataManager.courses) { _, _ in
-            prepareShareFileIfNeeded()
-        }
-        .onChange(of: dataManager.selectedSemester?.id) { _, _ in
-            prepareShareFileIfNeeded()
-        }
-        .sheet(isPresented: $isShareSheetPresented) {
+        .sheet(isPresented: $isShareSheetPresented, onDismiss: clearShareFile) {
             ActivityViewController(activityItems: shareItems)
         }
         .alert("Unable to share", isPresented: Binding(
@@ -186,30 +173,25 @@ struct TimetableView: View {
     }
 
     private func shareTimetable() {
-        if preparedShareFileURL == nil {
-            prepareShareFileIfNeeded()
-        }
-        guard let fileURL = preparedShareFileURL else {
-            shareErrorMessage = "Could not prepare timetable JSON."
-            return
-        }
-        shareItems = [fileURL]
-        isShareSheetPresented = true
-    }
-
-    private func prepareShareFileIfNeeded() {
+        guard !dataManager.timetable.isEmpty else { return }
         let payload = TimetableSharePayload(
             semesterName: dataManager.selectedSemester?.name,
             timetable: dataManager.timetable,
             courses: dataManager.courses
         )
-        let registerNumber = dataManager.studentProfile?.registrationNumber?.uppercased()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let file = TimetableShareCodec.writePayloadFile(payload, filePrefix: registerNumber)
-            DispatchQueue.main.async {
-                self.preparedShareFileURL = file
-            }
+        guard let file = TimetableShareCodec.writePayloadFile(payload, filePrefix: payload.semesterName) else {
+            shareErrorMessage = "Could not prepare timetable JSON."
+            return
         }
+        shareItems = [file]
+        isShareSheetPresented = true
+    }
+
+    private func clearShareFile() {
+        if let file = shareItems.first as? URL {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+        shareItems = []
     }
 }
 

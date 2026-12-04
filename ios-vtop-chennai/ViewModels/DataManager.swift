@@ -34,6 +34,14 @@ class DataManager: ObservableObject {
     @Published var examScheduleSemesterOptions: [Semester] = []
     /// Last `semesterSubId` chosen on the exam schedule screen (persisted).
     @Published var examScheduleSemesterId: String?
+    @Published private var finalsMarksRefresh: Date?
+    @Published private var finalsExamsRefresh: Date?
+
+    func finalsRefreshDate(for semester: String) -> Date? {
+        guard marksReportSemesterId == semester, examScheduleSemesterId == semester,
+              let marksDate = finalsMarksRefresh, let examsDate = finalsExamsRefresh else { return nil }
+        return min(marksDate, examsDate)
+    }
 
     /// All-semester grade rows from `StudentGradeHistory` (distinct from semester `cumulativeMarks`).
     @Published var gradeHistoryRows: [GradeHistoryCourseRow] = []
@@ -63,6 +71,15 @@ class DataManager: ObservableObject {
     private var timetableBySemesterId: [String: [TimetableSlot]] = [:]
     private var marksBySemesterId: [String: [Mark]] = [:]
     private var cumulativeMarksBySemesterId: [String: [CumulativeMark]] = [:]
+
+    func finalsCourses(for semesterID: String) -> [FinalsCourse] {
+        FinalsCourse.plan(
+            semesterID: semesterID,
+            courses: coursesBySemesterId[semesterID] ?? [],
+            marksSemesterID: marksReportSemesterId, marks: marksReportRows,
+            examsSemesterID: examScheduleSemesterId, exams: exams
+        )
+    }
     private var cacheRestoreGeneration = UUID()
     /// Set for the lifetime of one `extractSessionData` → … → `finishDataFetching` chain. Only `performSyncAll` starts a chain with this true so post-login fetches never touch UserDefaults quota.
     private var countsCurrentSessionTowardManualFullSyncQuota = false
@@ -1903,6 +1920,7 @@ class DataManager: ObservableObject {
             return
         }
 
+        let trendAccount = AppCacheSettings.activeRegisterNumber()
         DispatchQueue.main.async {
             self.syncState.loadingMessage = "Loading marks report…"
         }
@@ -1954,7 +1972,7 @@ class DataManager: ObservableObject {
                                     var wpct = parseFloat(c.eq(3).text()) || 0;
                                     var status = c.eq(4).text().replace(/\\s+/g, ' ').trim();
                                     var sm = parseFloat(c.eq(5).text()) || 0;
-                                    var wm = parseFloat(c.eq(6).text()) || 0;
+                                    var wm = parseFloat(c.eq(6).text());
                                     var avgStr = c.eq(7).text().trim();
                                     var avg = parseFloat(avgStr);
                                     if (isNaN(avg)) avg = null;
@@ -1966,7 +1984,7 @@ class DataManager: ObservableObject {
                                         maxMark: maxMark,
                                         weightagePercent: wpct,
                                         scoredMark: sm,
-                                        weightageMark: wm,
+                                        weightageMark: isNaN(wm) ? null : wm,
                                         status: status,
                                         classAverage: avg
                                     });
@@ -2012,7 +2030,7 @@ class DataManager: ObservableObject {
                 let maxMark = Self.doubleIfPresent(r["maxMark"]) ?? 0
                 let weightagePercent = Self.doubleIfPresent(r["weightagePercent"]) ?? 0
                 let scoredMark = Self.doubleIfPresent(r["scoredMark"]) ?? 0
-                let weightageMark = Self.doubleIfPresent(r["weightageMark"]) ?? 0
+                let weightageMark = Self.doubleIfPresent(r["weightageMark"])
                 let status = r["status"] as? String ?? ""
                 let classAverage = Self.doubleIfPresent(r["classAverage"])
                 rows.append(MarkReportRow(
@@ -2023,14 +2041,19 @@ class DataManager: ObservableObject {
                     maxMark: maxMark,
                     weightagePercent: weightagePercent,
                     scoredMark: scoredMark,
-                    weightageMark: weightageMark,
+                    weightageMark: weightageMark ?? 0,
                     status: status,
-                    classAverage: classAverage
+                    classAverage: classAverage,
+                    hasPostedWeightage: weightageMark != nil
                 ))
             }
             DispatchQueue.main.async {
                 self.marksReportRows = rows
                 self.marksReportSemesterId = semesterSubId
+                self.finalsMarksRefresh = .now
+                if trendAccount == AppCacheSettings.activeRegisterNumber() {
+                    AcademicTrendHistory.recordAssessments(rows, semester: semesterSubId)
+                }
                 self.logger.success("✅ Marks report: \(rows.count) entries", context: "DataManager")
                 self.scheduleCachePersistence()
                 completion?()
@@ -2055,6 +2078,7 @@ class DataManager: ObservableObject {
             return
         }
 
+        let trendAccount = AppCacheSettings.activeRegisterNumber()
         DispatchQueue.main.async {
             self.syncState.loadingMessage = "Loading attendance..."
         }
@@ -2263,6 +2287,9 @@ class DataManager: ObservableObject {
 
             DispatchQueue.main.async {
                 self.attendance = attendance
+                if trendAccount == AppCacheSettings.activeRegisterNumber() {
+                    AcademicTrendHistory.recordAttendance(attendance, semester: semesterId)
+                }
                 self.logger.success("✅ Loaded attendance for \(attendance.count) courses", context: "DataManager")
                 self.scheduleCachePersistence()
                 if continueAfterMarks {
@@ -2500,6 +2527,7 @@ class DataManager: ObservableObject {
             DispatchQueue.main.async {
                 self.exams = exams
                 self.examScheduleSemesterId = semesterSubId
+                self.finalsExamsRefresh = .now
                 self.logger.success("✅ Loaded \(exams.count) exam row(s)", context: "DataManager")
                 self.scheduleCachePersistence()
                 if continueSyncChain {

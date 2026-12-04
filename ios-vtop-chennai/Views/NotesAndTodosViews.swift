@@ -268,6 +268,11 @@ struct TodosListView: View {
                                         .font(.caption2)
                                         .foregroundStyle(.tertiary)
                                 }
+                                if let repeatRule = todo.repeatRule {
+                                    Label(repeatRule.rawValue, systemImage: "repeat")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
                             NavigationLink(destination: TodoEditorView(todo: todo)) {
@@ -297,6 +302,11 @@ struct TodoEditorView: View {
     @State private var hasDueDate = false
     @State private var dueDate = Date()
     @State private var linkedCourseId: Int?
+    @State private var repeatRule: StudyTaskRepeat?
+    @State private var reminderEnabled = false
+    @State private var reminderTime = Date()
+    @State private var saveInProgress = false
+    @State private var reminderUnavailable = false
 
     @FocusState private var titleFocused: Bool
 
@@ -309,6 +319,18 @@ struct TodoEditorView: View {
                 Toggle("Due date", isOn: $hasDueDate)
                 if hasDueDate {
                     DatePicker("Due", selection: $dueDate, displayedComponents: .date)
+                    Picker("Repeat", selection: $repeatRule) {
+                        Text("Never").tag(nil as StudyTaskRepeat?)
+                        ForEach(StudyTaskRepeat.allCases, id: \.self) { rule in
+                            Text(rule.rawValue).tag(Optional(rule))
+                        }
+                    }
+                    if AppCacheSettings.UserStore.isEnabled(.notesAndTodos) {
+                        Toggle("Local reminder", isOn: $reminderEnabled)
+                        if reminderEnabled {
+                            DatePicker("Reminder time", selection: $reminderTime, displayedComponents: .hourAndMinute)
+                        }
+                    }
                 }
             }
         }
@@ -316,8 +338,20 @@ struct TodoEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save() }
-                    .disabled(titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Save") {
+                    saveInProgress = true
+                    Task { @MainActor in
+                        defer { saveInProgress = false }
+                        if hasDueDate && reminderEnabled {
+                            guard await StudyTaskReminder.requestPermission() else {
+                                reminderUnavailable = true
+                                return
+                            }
+                        }
+                        save()
+                    }
+                }
+                .disabled(saveInProgress || titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -326,10 +360,26 @@ struct TodoEditorView: View {
                 }
             }
         }
+        .alert("Notifications unavailable", isPresented: $reminderUnavailable) {
+            Button("Save without reminder") {
+                reminderEnabled = false
+                save()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Enable notifications in Settings if you want a task reminder.")
+        }
         .onAppear {
             if let t = todo {
                 titleText = t.title
                 linkedCourseId = t.linkedCourseId
+                repeatRule = t.repeatRule
+                if let minute = t.reminderMinute, (0..<1440).contains(minute),
+                   let time = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60,
+                                                    second: 0, of: .now) {
+                    reminderTime = time
+                    reminderEnabled = true
+                }
                 if let d = t.dueDate {
                     hasDueDate = true
                     dueDate = d
@@ -341,13 +391,21 @@ struct TodoEditorView: View {
     private func save() {
         let t = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
         let due = hasDueDate ? dueDate : nil
+        let repeatRule = hasDueDate ? repeatRule : nil
+        let time = Calendar.current.dateComponents([.hour, .minute], from: reminderTime)
+        let reminderMinute = hasDueDate && reminderEnabled
+            ? (time.hour ?? 0) * 60 + (time.minute ?? 0) : nil
         if var existing = todo {
             existing.title = t
             existing.dueDate = due
             existing.linkedCourseId = linkedCourseId
+            existing.repeatRule = repeatRule
+            existing.reminderMinute = reminderMinute
+            if repeatRule != nil { existing.isCompleted = false }
             store.updateTodo(existing)
         } else {
-            store.addTodo(title: t, dueDate: due, linkedCourseId: linkedCourseId)
+            store.addTodo(title: t, dueDate: due, linkedCourseId: linkedCourseId,
+                          repeatRule: repeatRule, reminderMinute: reminderMinute)
         }
         dismiss()
     }

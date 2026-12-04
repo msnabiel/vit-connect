@@ -89,6 +89,42 @@ private struct GlanceWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
+        switch family {
+        case .accessoryInline:
+            Label {
+                if let start = nextClassStart {
+                    Text("Class at \(start, style: .time)")
+                } else {
+                    Text("No upcoming class")
+                }
+            } icon: {
+                Image(systemName: "calendar")
+            }
+            .widgetURL(URL(string: "vitconnect://timetable"))
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Next class", systemImage: "calendar").font(.caption.bold())
+                if let start = nextClassStart, let title = entry.snapshot?.nextClassTitle {
+                    Text(title).lineLimit(1).privacySensitive()
+                    Text(start, style: .time).font(.caption)
+                } else {
+                    Text("No upcoming class").font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "vitconnect://timetable"))
+        default:
+            dashboard
+        }
+    }
+
+    private var nextClassStart: Date? {
+        guard let start = entry.snapshot?.nextClassStart,
+              (entry.snapshot?.nextClassEnd ?? start) > entry.date else { return nil }
+        return start
+    }
+
+    private var dashboard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("VTOP")
                 .font(.caption.weight(.bold))
@@ -187,7 +223,7 @@ struct VTOPGlanceWidget: Widget {
         }
         .configurationDisplayName("VTOP Glance")
         .description("Next class and highlights from your last sync.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular])
     }
 }
 

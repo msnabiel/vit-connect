@@ -23,7 +23,12 @@ struct ProfileHubView: View {
         List {
             switch hub {
             case .classes:
-                Section("Classes") {
+                Section {
+                    NavigationLink {
+                        FFCSPlannerView()
+                    } label: {
+                        Label("FFCS Planner", systemImage: "calendar.badge.plus")
+                    }
                     NavigationLink(destination: CoursesDetailView().environmentObject(dataManager)) {
                         Label("Courses", systemImage: "book.fill")
                     }
@@ -32,7 +37,27 @@ struct ProfileHubView: View {
                     }
                 }
             case .performance:
-                Section("Performance") {
+                Section {
+                    NavigationLink {
+                        AcademicTrendsView()
+                    } label: {
+                        Label("Academic Trends", systemImage: "chart.line.uptrend.xyaxis")
+                    }
+                    NavigationLink {
+                        AcademicReportView()
+                    } label: {
+                        Label("Academic Report", systemImage: "chart.bar.doc.horizontal")
+                    }
+                    NavigationLink {
+                        AttendancePlannerView()
+                    } label: {
+                        Label("Attendance Planner", systemImage: "calendar.badge.clock")
+                    }
+                    NavigationLink {
+                        FinalsPlanView()
+                    } label: {
+                        Label("Finals Plan", systemImage: "target")
+                    }
                     NavigationLink(destination: MarksBySemesterView().environmentObject(dataManager)) {
                         Label("Marks", systemImage: "doc.text.magnifyingglass")
                     }

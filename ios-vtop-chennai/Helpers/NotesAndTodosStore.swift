@@ -9,6 +9,19 @@ struct StudentNote: Codable, Identifiable, Equatable {
     var updatedAt: Date
 }
 
+enum StudyTaskRepeat: String, Codable, CaseIterable {
+    case daily = "Daily"
+    case weekly = "Weekly"
+
+    func nextDueDate(after dueDate: Date, completedAt: Date, calendar: Calendar = .current) -> Date? {
+        let dueDay = calendar.startOfDay(for: dueDate)
+        let today = calendar.startOfDay(for: completedAt)
+        let interval = self == .daily ? 1 : 7
+        let elapsed = max(0, calendar.dateComponents([.day], from: dueDay, to: today).day ?? 0)
+        return calendar.date(byAdding: .day, value: (elapsed / interval + 1) * interval, to: dueDay)
+    }
+}
+
 struct StudentTodo: Codable, Identifiable, Equatable {
     var id: UUID
     var title: String
@@ -16,6 +29,8 @@ struct StudentTodo: Codable, Identifiable, Equatable {
     var dueDate: Date?
     var linkedCourseId: Int?
     var createdAt: Date
+    var repeatRule: StudyTaskRepeat? = nil
+    var reminderMinute: Int? = nil
 }
 
 final class NotesAndTodosStore: ObservableObject {
@@ -77,32 +92,44 @@ final class NotesAndTodosStore: ObservableObject {
         persistNotes()
     }
 
-    func addTodo(title: String, dueDate: Date?, linkedCourseId: Int?) {
+    func addTodo(title: String, dueDate: Date?, linkedCourseId: Int?, repeatRule: StudyTaskRepeat? = nil,
+                 reminderMinute: Int? = nil) {
         let item = StudentTodo(
             id: UUID(),
             title: title,
             isCompleted: false,
             dueDate: dueDate,
             linkedCourseId: linkedCourseId,
-            createdAt: Date()
+            createdAt: Date(),
+            repeatRule: dueDate == nil ? nil : repeatRule,
+            reminderMinute: dueDate == nil ? nil : reminderMinute
         )
         todos.insert(item, at: 0)
+        if persistenceAllowed { StudyTaskReminder.update(item) }
         persistTodos()
     }
 
     func toggleTodo(_ id: UUID) {
         guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
-        todos[i].isCompleted.toggle()
+        if !todos[i].isCompleted, let rule = todos[i].repeatRule, let due = todos[i].dueDate,
+           let next = rule.nextDueDate(after: due, completedAt: .now) {
+            todos[i].dueDate = next
+        } else {
+            todos[i].isCompleted.toggle()
+        }
+        if persistenceAllowed { StudyTaskReminder.update(todos[i]) }
         persistTodos()
     }
 
     func updateTodo(_ todo: StudentTodo) {
         guard let i = todos.firstIndex(where: { $0.id == todo.id }) else { return }
         todos[i] = todo
+        if persistenceAllowed { StudyTaskReminder.update(todo) }
         persistTodos()
     }
 
     func deleteTodos(at offsets: IndexSet) {
+        StudyTaskReminder.cancel(offsets.map { todos[$0].id })
         todos.remove(atOffsets: offsets)
         persistTodos()
     }
@@ -117,6 +144,7 @@ final class NotesAndTodosStore: ObservableObject {
     }
 
     func clearAll() {
+        StudyTaskReminder.cancel(todos.map(\.id))
         notes = []
         todos = []
         UserDefaults.standard.removeObject(forKey: notesKey)

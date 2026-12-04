@@ -258,6 +258,7 @@ enum VTOPDataCache {
 
     /// Removes on-disk VTOP files + related `UserDefaults` keys for one bucket (e.g. when the user turns caching off).
     static func clearVTOPBucket(_ bucket: AppCacheSettings.VTOPBucket) {
+        AcademicTrendHistory.clear(bucket: bucket)
         switch bucket {
         case .profileSummary:
             VTOPDiskCache.removeFile(fileName: FileName.studentProfile)

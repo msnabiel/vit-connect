@@ -36,11 +36,14 @@ enum TimetableShareCodec {
         let rawPrefix = (filePrefix ?? "timetable-share").trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = sanitizeFilenameComponent(rawPrefix.isEmpty ? "timetable-share" : rawPrefix)
         let filename = "\(safePrefix)-timetable.json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = directory.appendingPathComponent(filename)
         do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             try data.write(to: url, options: .atomic)
             return url
         } catch {
+            try? FileManager.default.removeItem(at: directory)
             return nil
         }
     }

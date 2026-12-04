@@ -43,11 +43,11 @@ enum VTOPNotificationScheduler {
 
         if VTOPNotificationPreferences.examRemindersEnabled,
            let nextExam = VTOPCockpitMetrics.nextExam(from: exams) {
-            for hours in [24, 1] {
+            for hours in VTOPNotificationPreferences.examPreset.hours {
                 let examTitle = nextExam.0.courseTitle ?? nextExam.0.title
                 schedule(
                     id: requestPrefix + "exam-\(hours)",
-                    title: hours == 24 ? "Exam tomorrow" : "Exam in 1 hour",
+                    title: hours == 1 ? "Exam in 1 hour" : "Exam in \(hours) hours",
                     body: "\(examTitle) · \(nextExam.1.formatted(date: .abbreviated, time: .shortened))",
                     fireDate: nextExam.1.addingTimeInterval(Double(-hours * 3600)),
                     route: .exams
@@ -94,10 +94,13 @@ enum VTOPNotificationScheduler {
 
     private static func pendingIds() -> [String] {
         [
+            requestPrefix + "class-5",
             requestPrefix + "class-30",
             requestPrefix + "class-15",
             requestPrefix + "exam-24",
             requestPrefix + "exam-1",
+            requestPrefix + "exam-2",
+            requestPrefix + "exam-48",
             requestPrefix + "attendance-warning"
         ]
     }
