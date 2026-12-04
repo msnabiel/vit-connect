@@ -17,7 +17,7 @@ struct ios_vtop_chennaiApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            launchView
                 .modelContainer(swiftDataStore.container)
                 .environmentObject(authViewModel)
                 .environmentObject(dataManager)
@@ -26,10 +26,27 @@ struct ios_vtop_chennaiApp: App {
                 .environmentObject(notesAndTodosStore)
                 .onAppear {
                     authViewModel.dataManager = dataManager
+                    #if DEBUG && targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.environment["VIT_PLANNING_UI_FIXTURE"] != nil { return }
+                    #endif
                     VTOPNotificationScheduler.requestAuthorizationIfNeeded()
                     print("⚠️ DEBUG: App initialized - dataManager connected")
                 }
         }
+    }
+
+    @ViewBuilder private var launchView: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = ProcessInfo.processInfo.environment["VIT_PLANNING_UI_FIXTURE"] {
+            PlanningFixtureRoot(account: fixture)
+                .dynamicTypeSize(ProcessInfo.processInfo.environment["VIT_PLANNING_UI_LARGE_TEXT"] == "1"
+                                 ? .accessibility2 : .large)
+        } else {
+            RootView()
+        }
+        #else
+        RootView()
+        #endif
     }
 }
 

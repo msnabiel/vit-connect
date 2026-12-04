@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum GPAGrade: String, CaseIterable, Identifiable {
+private enum GPAGrade: String, CaseIterable, Identifiable, Codable {
     case s = "S"
     case a = "A"
     case b = "B"
@@ -24,7 +24,7 @@ private enum GPAGrade: String, CaseIterable, Identifiable {
     }
 }
 
-private struct GPACourseInput: Identifiable {
+private struct GPACourseInput: Identifiable, Codable {
     let id: UUID
     var name: String
     var creditsText: String
@@ -35,6 +35,23 @@ private struct GPACourseInput: Identifiable {
         self.name = name
         self.creditsText = creditsText
         self.grade = grade
+    }
+}
+
+private struct GPAScenario: Identifiable, Codable {
+    var id = UUID()
+    var name: String
+    var courses: [GPACourseInput]
+    var remainingCredits: String
+    var target: String
+
+    static func totals(_ courses: [GPACourseInput]) -> (credits: Double, points: Double) {
+        courses.reduce(into: (credits: 0.0, points: 0.0)) { totals, course in
+            guard let credits = Double(course.creditsText), credits.isFinite,
+                  credits > 0, credits <= 100 else { return }
+            totals.credits += credits
+            totals.points += credits * course.grade.points
+        }
     }
 }
 
@@ -50,6 +67,10 @@ struct GPACalculatorView: View {
     fileprivate static let fieldLabelMinWidth: CGFloat = 168
 
     @EnvironmentObject var dataManager: DataManager
+    @EnvironmentObject private var auth: AuthenticationViewModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage("vtop_gpa_scenarios") private var storedScenarios = Data()
+    @State private var scenarioName = ""
     @State private var courses: [GPACourseInput] = [
         GPACourseInput(name: "Course 1", creditsText: "3", grade: .a)
     ]
@@ -58,15 +79,19 @@ struct GPACalculatorView: View {
     @FocusState private var keyboardFocus: GPAKeyboardFocus?
 
     private var semesterGPA: Double {
-        let valid = courses.compactMap { course -> (Double, Double)? in
-            guard let credits = Double(course.creditsText), credits > 0 else { return nil }
-            return (credits, course.grade.points)
-        }
-        let totalCredits = valid.reduce(0) { $0 + $1.0 }
-        guard totalCredits > 0 else { return 0 }
-        let weighted = valid.reduce(0) { $0 + ($1.0 * $1.1) }
-        return weighted / totalCredits
+        let totals = GPAScenario.totals(courses)
+        return totals.credits > 0 ? totals.points / totals.credits : 0
     }
+
+    private var account: String {
+        auth.username.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    private var allScenarios: [String: [GPAScenario]] {
+        (try? JSONDecoder().decode([String: [GPAScenario]].self, from: storedScenarios)) ?? [:]
+    }
+
+    private var scenarios: [GPAScenario] { allScenarios[account] ?? [] }
 
     private var currentCGPA: Double { dataManager.studentProfile?.cgpa ?? 0 }
     private var completedCredits: Double { dataManager.studentProfile?.totalCredits ?? 0 }
@@ -75,7 +100,7 @@ struct GPACalculatorView: View {
         if let reg = dataManager.studentProfile?.creditsRegistered, reg > 0 {
             return reg
         }
-        let gpaCredits = courses.compactMap { Double($0.creditsText) }.reduce(0, +)
+        let gpaCredits = GPAScenario.totals(courses).credits
         if gpaCredits > 0 {
             return gpaCredits
         }
@@ -103,17 +128,62 @@ struct GPACalculatorView: View {
                         .fontWeight(.semibold)
                 }
             } header: {
-                Text("Semester GPA calculator")
+                Text("Semester courses")
             }
 
             Section {
-                LabeledContent("Current CGPA", value: String(format: "%.2f", currentCGPA))
-                LabeledContent("Completed credits", value: String(format: "%.0f", completedCredits))
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                TextField("Scenario name", text: $scenarioName)
+                Button("Save current scenario") {
+                    store(scenarios + [GPAScenario(
+                        name: scenarioName.trimmingCharacters(in: .whitespacesAndNewlines), courses: courses,
+                        remainingCredits: remainingCreditsText, target: customTargetText
+                    )])
+                    scenarioName = ""
+                }
+                .disabled(account.isEmpty || GPAScenario.totals(courses).credits == 0 ||
+                          scenarioName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                ForEach(scenarios) { scenario in
+                    Button {
+                        courses = scenario.courses
+                        remainingCreditsText = scenario.remainingCredits
+                        customTargetText = scenario.target
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(scenario.name)
+                            let totals = GPAScenario.totals(scenario.courses)
+                            if totals.credits > 0 {
+                                Text("Semester GPA \(totals.points / totals.credits, specifier: "%.2f")")
+                                    .foregroundStyle(.secondary)
+                                if completedCredits > 0, completedCredits.isFinite,
+                                   currentCGPA.isFinite, (0...10).contains(currentCGPA) {
+                                    let projected = (currentCGPA * completedCredits + totals.points) /
+                                        (completedCredits + totals.credits)
+                                    Text("Projected CGPA \(projected, specifier: "%.2f")")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .onDelete { offsets in
+                    var updated = scenarios
+                    updated.remove(atOffsets: offsets)
+                    store(updated)
+                }
+            } header: {
+                Text("Saved scenarios")
+            } footer: {
+                Text("Tap a scenario to load it. CGPA projections treat the planned credits as additional coursework.")
+            }
+
+            Section {
+                LabeledContent("Current CGPA", value: dataManager.studentProfile == nil ? "Unavailable" : String(format: "%.2f", currentCGPA))
+                LabeledContent("Completed credits", value: dataManager.studentProfile == nil ? "Unavailable" : String(format: "%.0f", completedCredits))
+                inputLayout {
                     Text("Remaining credits to graduate")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: GPACalculatorView.fieldLabelMinWidth, alignment: .leading)
+                        .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? 0 : Self.fieldLabelMinWidth, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                     TextField("Credits", text: $remainingCreditsText)
                         .keyboardType(.decimalPad)
@@ -137,11 +207,11 @@ struct GPACalculatorView: View {
                     requiredGPA: requiredGPA(for: 8.5)
                 )
 
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                inputLayout {
                     Text("Custom target CGPA")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: GPACalculatorView.fieldLabelMinWidth, alignment: .leading)
+                        .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? 0 : Self.fieldLabelMinWidth, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                     TextField("e.g. 9.00", text: $customTargetText)
                         .keyboardType(.decimalPad)
@@ -159,7 +229,15 @@ struct GPACalculatorView: View {
                 Text("Uses VIT GPA logic: weighted by credits with S=10, A=9, ... E=5, F/N=0.")
             }
         }
+        .listSectionSpacing(.compact)
         .navigationTitle("GPA Calculator")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: account) {
+            courses = [GPACourseInput(name: "Course 1", creditsText: "3", grade: .a)]
+            scenarioName = ""
+            remainingCreditsText = "60"
+            customTargetText = "9.00"
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -170,10 +248,25 @@ struct GPACalculatorView: View {
         }
     }
 
+    private func store(_ scenarios: [GPAScenario]) {
+        guard !account.isEmpty else { return }
+        var updated = allScenarios
+        updated[account] = scenarios
+        if let encoded = try? JSONEncoder().encode(updated) { storedScenarios = encoded }
+    }
+
     private func requiredGPA(for targetCGPA: Double) -> Double? {
-        guard targetCGPA > 0, remainingCredits > 0 else { return nil }
+        guard dataManager.studentProfile != nil, targetCGPA.isFinite,
+              (0...10).contains(targetCGPA), targetCGPA > 0,
+              remainingCredits.isFinite, remainingCredits > 0 else { return nil }
         let needed = ((targetCGPA * (completedCredits + remainingCredits)) - (currentCGPA * completedCredits)) / remainingCredits
         return needed
+    }
+
+    private var inputLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
     }
 
     private func applySuggestedRemainingCredits() {
@@ -183,26 +276,27 @@ struct GPACalculatorView: View {
 }
 
 private struct GPACourseInputRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var course: GPACourseInput
     var keyboardFocus: FocusState<GPAKeyboardFocus?>.Binding
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            inputLayout {
                 Text("Course name")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: GPACalculatorView.fieldLabelMinWidth, alignment: .leading)
+                    .frame(minWidth: labelWidth, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("Name", text: $course.name)
                     .focused(keyboardFocus, equals: .courseName(course.id))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            inputLayout {
                 Text("Credits")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: GPACalculatorView.fieldLabelMinWidth, alignment: .leading)
+                    .frame(minWidth: labelWidth, alignment: .leading)
                 TextField("0", text: $course.creditsText)
                     .keyboardType(.decimalPad)
                     .focused(keyboardFocus, equals: .courseCredits(course.id))
@@ -213,7 +307,7 @@ private struct GPACourseInputRow: View {
                 Text("Grade")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: GPACalculatorView.fieldLabelMinWidth, alignment: .leading)
+                    .frame(minWidth: labelWidth, alignment: .leading)
                 Picker("", selection: $course.grade) {
                     ForEach(GPAGrade.allCases) { grade in
                         Text("\(grade.rawValue) (\(Int(grade.points)))").tag(grade)
@@ -224,6 +318,13 @@ private struct GPACourseInputRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var labelWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 0 : 120 }
+    private var inputLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
     }
 }
 

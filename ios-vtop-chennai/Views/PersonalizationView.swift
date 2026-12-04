@@ -11,6 +11,8 @@ struct PersonalizationView: View {
     @AppStorage(VTOPPersonalizationPreferences.quietHoursStartKey) private var quietHoursStart = 22
     @AppStorage(VTOPPersonalizationPreferences.quietHoursEndKey) private var quietHoursEnd = 7
     @AppStorage(VTOPPersonalizationPreferences.classLeadMinutesKey) private var classLeadMinutes = 15
+    @AppStorage(VTOPNotificationPreferences.examReminderPresetKey) private var examPreset = VTOPNotificationPreferences.ExamPreset.standard.rawValue
+    @AppStorage(VTOPNotificationPreferences.examRemindersKey) private var examReminders = false
     @AppStorage(VTOPPersonalizationPreferences.appLockEnabledKey) private var appLockEnabled = false
     @AppStorage(VTOPPersonalizationPreferences.visibleCardsKey) private var visibleCardsRaw = VTOPPersonalizationPreferences.DashboardCard.allCases.map(\.rawValue).joined(separator: ",")
 
@@ -85,6 +87,14 @@ struct PersonalizationView: View {
                     Text("15 minutes").tag(15)
                     Text("30 minutes").tag(30)
                 }
+                Toggle("Exam reminders", isOn: $examReminders)
+                if examReminders {
+                    Picker("Exam timing", selection: $examPreset) {
+                        ForEach(VTOPNotificationPreferences.ExamPreset.allCases, id: \.self) { preset in
+                            Text(preset.rawValue).tag(preset.rawValue)
+                        }
+                    }
+                }
                 Toggle("Quiet hours", isOn: $quietHoursEnabled)
                 if quietHoursEnabled {
                     DatePicker("Quiet hours start", selection: hourBinding($quietHoursStart), displayedComponents: .hourAndMinute)
@@ -113,6 +123,11 @@ struct PersonalizationView: View {
         .onChange(of: quietHoursStart) { _, _ in deferNotificationRefresh() }
         .onChange(of: quietHoursEnd) { _, _ in deferNotificationRefresh() }
         .onChange(of: classLeadMinutes) { _, _ in deferNotificationRefresh() }
+        .onChange(of: examReminders) { _, enabled in
+            if enabled { VTOPNotificationScheduler.requestAuthorizationIfNeeded() }
+            deferNotificationRefresh()
+        }
+        .onChange(of: examPreset) { _, _ in deferNotificationRefresh() }
         .onChange(of: attendanceThreshold) { _, _ in deferNotificationRefresh() }
     }
 

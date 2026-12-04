@@ -63,8 +63,45 @@ struct Exam: Codable, Identifiable, Hashable {
     }
 
     var startDate: Date? {
-        guard let timestamp = startTime else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(timestamp / 1000))
+        if let startTime { return Date(timeIntervalSince1970: Double(startTime) / 1000) }
+        guard let day = scheduleDay,
+              let range = examTimeRangeText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let match = range.range(of: #"^\d{1,2}:\d{2}(?:\s*[AaPp][Mm])?"#, options: .regularExpression) else { return nil }
+        let start = String(range[match]).uppercased()
+        let clock = start.trimmingCharacters(in: CharacterSet(charactersIn: " APM"))
+        let parts = clock.split(separator: ":")
+        guard parts.count == 2, var hour = Int(parts[0]), let minute = Int(parts[1]),
+              (0..<60).contains(minute) else { return nil }
+        if start.hasSuffix("AM") || start.hasSuffix("PM") {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (start.hasSuffix("PM") ? 12 : 0)
+        } else {
+            guard (0..<24).contains(hour),
+                  range.range(of: #"[AaPp][Mm]"#, options: .regularExpression) == nil else { return nil }
+        }
+        return Self.campusCalendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
+    }
+
+    var scheduleDay: Date? {
+        if let startTime {
+            return Self.campusCalendar.startOfDay(for: Date(timeIntervalSince1970: Double(startTime) / 1000))
+        }
+        guard let text = examDateText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.calendar = Self.campusCalendar
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = Self.campusCalendar.timeZone
+        for format in ["dd/MM/yyyy", "dd-MM-yyyy", "yyyy-MM-dd", "dd MMM yyyy", "dd MMMM yyyy", "dd-MMM-yyyy"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+
+    private static var campusCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current
+        return calendar
     }
 
     var endDate: Date? {
